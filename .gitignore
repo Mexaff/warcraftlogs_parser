@@ -1,0 +1,11 @@
+# secrets
+.env*
+!.env.example
+
+# downloaded data and local analysis
+*.sqlite*
+*.log
+*.html
+nsrt_*.txt
+analysis/
+__pycache__/
