@@ -81,22 +81,25 @@ class WCL:
 def current_zones(api):
     data = api.q("""{worldData{expansions{id name zones{id name frozen
         difficulties{id} encounters{id name}}}}}""")
-    latest = max(data["worldData"]["expansions"], key=lambda e: e["id"])
     junk = ("PTR", "Calibration", "Dummy", "Complete Raid")  # test zones, not real content
-    zones = [z for z in latest["zones"] or [] if not any(j in z["name"] for j in junk)]
-    return [z for z in zones if not z["frozen"]] or zones
+    for exp in sorted(data["worldData"]["expansions"], key=lambda e: e["id"], reverse=True):
+        zones = [z for z in exp["zones"] or [] if not any(j in z["name"] for j in junk)]
+        if zones:  # an upcoming expansion may have only test zones
+            return [z for z in zones if not z["frozen"]] or zones
+    return []
 
 
 def find_encounter(api, name, mplus):
     zones = [z for z in current_zones(api)
              if (MPLUS_DIFFICULTY in {d["id"] for d in z["difficulties"]}) == mplus]
-    hits = [(z, e) for z in zones for e in z["encounters"] if name.lower() in e["name"].lower()]
-    exact = [h for h in hits if h[1]["name"].lower() == name.lower()]
-    hits = exact or hits
+    # a dungeon can be in several seasons: the newest zone (highest id) wins
+    newest = {e["name"]: e for z in sorted(zones, key=lambda z: z["id"]) for e in z["encounters"]}
+    hits = [e for e in newest.values() if name.lower() in e["name"].lower()]
+    hits = [e for e in hits if e["name"].lower() == name.lower()] or hits
     if len(hits) != 1:
-        found = ", ".join(e["name"] for _, e in hits) or "nothing"
+        found = ", ".join(e["name"] for e in hits) or "nothing"
         sys.exit(f"'{name}' matched {found}. Run `python wcl.py list` and use a name from there.")
-    return hits[0][1]
+    return hits[0]
 
 
 RANKINGS_Q = """query($id:Int!,$cls:String!,$spec:String!,$diff:Int!,$metric:CharacterRankingMetricType!,
@@ -279,6 +282,17 @@ def _selfcheck():
     rep = {"masterData": {"actors": [{"id": 1, "name": "A", "server": "X"}, {"id": 2, "name": "A", "server": "Y"}]}}
     assert find_actor(rep, "A", "Y")["id"] == 2 and find_actor(rep, "A", None)["id"] == 1
     assert find_actor(rep, "B", "Y") is None
+
+    def zone(id, name, enc_id):
+        return {"id": id, "name": name, "frozen": False, "difficulties": [{"id": MPLUS_DIFFICULTY}],
+                "encounters": [{"id": enc_id, "name": "Dungeon"}]}
+
+    class FakeAPI:
+        def q(self, _):
+            return {"worldData": {"expansions": [
+                {"id": 2, "zones": [zone(9, "Season 1 (PTR)", 90)]},
+                {"id": 1, "zones": [zone(6, "Season 3", 60), zone(5, "Season 2", 50)]}]}}
+    assert find_encounter(FakeAPI(), "dung", True)["id"] == 60
 
 
 if __name__ == "__main__":
